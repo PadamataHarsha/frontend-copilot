@@ -1,2 +1,2 @@
-interface ErrorStateProps { message: string; }
-export function ErrorState({ message }: ErrorStateProps) { return <div className="error-state" role="alert"><span className="error-mark" aria-hidden="true">!</span><h3>We couldn't generate this wireframe</h3><p>{message}</p></div>; }
+interface ErrorStateProps { message: string; title?: string; }
+export function ErrorState({ message, title = "We couldn't generate this wireframe" }: ErrorStateProps) { return <div className="error-state" role="alert" aria-live="assertive"><span className="error-mark" aria-hidden="true">!</span><h3>{title}</h3><p>{message}</p></div>; }

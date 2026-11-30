@@ -4,11 +4,21 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { RequirementForm } from "../components/RequirementForm";
+import { UseCaseSidebar } from "../components/UseCaseSidebar";
 import WireframeRenderer from "../components/WireframeRenderer";
 import { generateWireframe } from "../services/wireframeApi";
+import type { UseCaseId } from "../config/useCases";
 import type { WireframeResponse } from "../types/wireframe";
 
-export default function WireframeGenerator() {
+interface WireframeGeneratorProps {
+  selectedUseCase: UseCaseId;
+  onSelectUseCase: (id: UseCaseId) => void;
+}
+
+export default function WireframeGenerator({
+  selectedUseCase,
+  onSelectUseCase,
+}: WireframeGeneratorProps) {
   const [requirement, setRequirement] = useState("");
   const [wireframe, setWireframe] = useState<WireframeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,11 +52,7 @@ export default function WireframeGenerator() {
     <div className="app-shell">
       <AppHeader />
       <div className="workspace-layout">
-        <aside className="sidebar" aria-label="Primary navigation">
-          <div className="sidebar-label">USE CASES</div>
-          <a className="sidebar-link sidebar-link-active" href="#generator" aria-current="page"><span className="sidebar-link-icon" aria-hidden="true">W</span><span>Requirement to Wireframe</span></a>
-          <div className="sidebar-footer"><span>Workspace</span><span className="workspace-status"><span aria-hidden="true" /> Ready</span></div>
-        </aside>
+        <UseCaseSidebar selectedUseCase={selectedUseCase} onSelectUseCase={onSelectUseCase} />
         <main className="main-content" id="generator">
           <div className="page-heading">
             <nav className="breadcrumbs" aria-label="Breadcrumb"><span>Use cases</span><span aria-hidden="true">/</span><span aria-current="page">Requirement to Wireframe</span></nav>

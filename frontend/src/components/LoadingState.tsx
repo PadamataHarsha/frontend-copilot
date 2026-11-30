@@ -1,1 +1,2 @@
-export function LoadingState() { return <div className="loading-state" role="status"><span className="loading-mark" aria-hidden="true" /><h3>Building your wireframe</h3><p>Organizing the screen structure and key components.</p></div>; }
+interface LoadingStateProps { title?: string; description?: string; }
+export function LoadingState({ title = "Building your wireframe", description = "Organizing the screen structure and key components." }: LoadingStateProps) { return <div className="loading-state" role="status" aria-live="polite"><span className="loading-mark" aria-hidden="true" /><h3>{title}</h3><p>{description}</p></div>; }

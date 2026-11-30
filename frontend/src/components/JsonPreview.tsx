@@ -1,6 +1,7 @@
 import { useState } from "react";
+import type { ScreenResponse } from "../types/screen";
 import type { WireframeResponse } from "../types/wireframe";
-interface JsonPreviewProps { data: WireframeResponse; }
+interface JsonPreviewProps { data: WireframeResponse | ScreenResponse; }
 
 export function JsonPreview({ data }: JsonPreviewProps) {
   const [copyLabel, setCopyLabel] = useState("Copy JSON");

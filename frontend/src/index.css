@@ -21,6 +21,6 @@
 html { min-width: 320px; min-height: 100%; }
 body { min-width: 320px; min-height: 100vh; margin: 0; }
 button, textarea { font: inherit; }
-button:focus-visible, a:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #78aaff; outline-offset: 2px; }
+button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid #78aaff; outline-offset: 2px; }
 ::selection { color: #fff; background: #1768e8; }
 #root { min-height: 100vh; }
