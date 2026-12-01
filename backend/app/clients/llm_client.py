@@ -190,7 +190,13 @@ def _bad_request_metadata(
 
 
 class LLMClient:
-    def complete(self, system_prompt: str, requirement: str) -> LLMCallResult:
+    def complete(
+        self,
+        system_prompt: str,
+        requirement: str,
+        *,
+        max_output_tokens: int | None = None,
+    ) -> LLMCallResult:
         config = LLMConfig.from_env()
         started = perf_counter()
         try:
@@ -206,7 +212,11 @@ class LLMClient:
                     {"role": "user", "content": requirement},
                 ],
                 temperature=0.1,
-                max_tokens=config.max_output_tokens,
+                max_tokens=(
+                    max_output_tokens
+                    if max_output_tokens is not None
+                    else config.max_output_tokens
+                ),
                 response_format={"type": "json_object"},
             )
         except AuthenticationError as error:

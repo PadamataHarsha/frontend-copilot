@@ -1,4 +1,5 @@
 fastapi==0.162.2
+google-genai==2.34.0
 openai==3.48.0
 pydantic==2.14.3
 python-dotenv==1.2.4
