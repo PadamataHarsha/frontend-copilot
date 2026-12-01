@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { UseCaseSidebar } from "./components/UseCaseSidebar";
 import type { UseCaseId } from "./config/useCases";
+import FormGenerator from "./pages/FormGenerator";
 import ScreenGenerator from "./pages/ScreenGenerator";
 import WireframeGenerator from "./pages/WireframeGenerator";
 import "./App.css";
@@ -25,6 +26,16 @@ function App() {
           />
         }
       />
+      </div>
+      <div className="app-shell" hidden={selectedUseCase !== "uc03"}>
+        <FormGenerator
+          sidebar={
+            <UseCaseSidebar
+              selectedUseCase={selectedUseCase}
+              onSelectUseCase={setSelectedUseCase}
+            />
+          }
+        />
       </div>
     </>
   );

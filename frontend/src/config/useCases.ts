@@ -1,4 +1,4 @@
-export type UseCaseId = "uc01" | "uc02";
+export type UseCaseId = "uc01" | "uc02" | "uc03";
 
 export interface UseCaseConfig {
   id: UseCaseId;
@@ -25,5 +25,13 @@ export const useCases: UseCaseConfig[] = [
     description: "Convert a product requirement into a detailed, responsive screen specification.",
     badge: "S",
     category: "Product design",
+  },
+  {
+    id: "uc03",
+    shortLabel: "UC3",
+    title: "Requirement to Form",
+    description: "Convert a product requirement into a detailed, validated, responsive form specification.",
+    badge: "F",
+    category: "UI Creation",
   },
 ];
