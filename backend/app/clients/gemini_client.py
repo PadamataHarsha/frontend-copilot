@@ -1,6 +1,7 @@
 import json
 from collections.abc import Mapping
 from time import perf_counter
+from typing import Protocol
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -20,13 +21,20 @@ from app.clients.llm_client import (
     LLMTimeoutError,
     LLMUnexpectedProviderError,
 )
-from app.core.config import UC2LLMConfig
 from app.schemas.screen import ScreenResponse
+
+
+class GeminiConfig(Protocol):
+    provider: str
+    model: str
+    api_key: str | None
+    timeout_seconds: float
+    max_output_tokens: int
 
 
 def _failure_metadata(
     error: Exception,
-    config: UC2LLMConfig,
+    config: GeminiConfig,
     started: float,
 ) -> dict:
     response = getattr(error, "response", None)
@@ -42,7 +50,7 @@ def _failure_metadata(
     }
 
 
-def _api_failure(error: genai_errors.APIError, config: UC2LLMConfig, started: float) -> LLMFailure:
+def _api_failure(error: genai_errors.APIError, config: GeminiConfig, started: float) -> LLMFailure:
     metadata = _failure_metadata(error, config, started)
     status = metadata["provider_status"]
 
@@ -83,7 +91,7 @@ def _response_text(response: object) -> str:
 
 
 class GeminiClient:
-    def __init__(self, config: UC2LLMConfig) -> None:
+    def __init__(self, config: GeminiConfig) -> None:
         if config.provider != "gemini" or not config.api_key:
             raise ValueError("GeminiClient requires valid Gemini configuration.")
         self.config = config
