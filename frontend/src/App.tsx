@@ -4,6 +4,7 @@ import type { UseCaseId } from "./config/useCases";
 import FormGenerator from "./pages/FormGenerator";
 import ScreenGenerator from "./pages/ScreenGenerator";
 import WireframeGenerator from "./pages/WireframeGenerator";
+import AccessibilityReviewer from "./pages/AccessibilityReviewer";
 import "./App.css";
 
 function App() {
@@ -29,6 +30,16 @@ function App() {
       </div>
       <div className="app-shell" hidden={selectedUseCase !== "uc03"}>
         <FormGenerator
+          sidebar={
+            <UseCaseSidebar
+              selectedUseCase={selectedUseCase}
+              onSelectUseCase={setSelectedUseCase}
+            />
+          }
+        />
+      </div>
+      <div className="app-shell" hidden={selectedUseCase !== "uc06"}>
+        <AccessibilityReviewer
           sidebar={
             <UseCaseSidebar
               selectedUseCase={selectedUseCase}
