@@ -30,8 +30,11 @@ from app.core.config import LLMConfigurationError, UC6LLMConfig
 from app.prompts.accessibility_prompt import ACCESSIBILITY_REVIEW_PROMPT
 from app.schemas.accessibility import (
     REVIEW_DISCLAIMER,
+    AccessibilityFinding,
     AccessibilityReviewRequest,
     AccessibilityReviewResponse,
+    AccessibilityReviewSummary,
+    Severity,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -79,6 +82,12 @@ TOP_LEVEL_KEYS = {
     "reviewed_standards",
 }
 SUMMARY_KEYS = {"critical", "high", "medium", "low"}
+SEVERITY_DEDUCTIONS: dict[Severity, int] = {
+    "critical": 25,
+    "high": 12,
+    "medium": 6,
+    "low": 2,
+}
 FINDING_KEYS = {
     "id",
     "severity",
@@ -112,6 +121,32 @@ class _AccessibilityPydanticValidationFailure(LLMSchemaInvalidError):
     ) -> None:
         super().__init__(**metadata)
         self.diagnostics = diagnostics
+
+
+def _calculate_accessibility_score(
+    findings: list[AccessibilityFinding],
+) -> int:
+    deductions = sum(
+        SEVERITY_DEDUCTIONS[finding.severity]
+        for finding in findings
+    )
+    return max(0, 100 - deductions)
+
+
+def _calculate_accessibility_summary(
+    findings: list[AccessibilityFinding],
+) -> AccessibilityReviewSummary:
+    counts: dict[Severity, int] = {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+    }
+
+    for finding in findings:
+        counts[finding.severity] += 1
+
+    return AccessibilityReviewSummary(**counts)
 
 
 def _safe_log_value(value: object | None, limit: int = 128) -> str | None:
@@ -391,14 +426,30 @@ def _parse_and_validate(
 
     try:
         normalized = _normalize_payload(payload, request)
+        if not isinstance(normalized, dict):
+            raise _AccessibilityNormalizationError
+
+        raw_findings = normalized.get("findings")
+        if not isinstance(raw_findings, list):
+            raise _AccessibilityNormalizationError
+
+        validated_findings = [
+            AccessibilityFinding.model_validate(finding)
+            for finding in raw_findings
+        ]
+        normalized["summary"] = _calculate_accessibility_summary(
+            validated_findings,
+        ).model_dump()
+        normalized["accessibility_score"] = _calculate_accessibility_score(
+            validated_findings,
+        )
+
+        return AccessibilityReviewResponse.model_validate(normalized)
     except _AccessibilityNormalizationError as error:
         raise _AccessibilityNormalizationFailure(
             exception_class=type(error).__name__,
             **metadata,
         ) from error
-
-    try:
-        return AccessibilityReviewResponse.model_validate(normalized)
     except ValidationError as error:
         raise _AccessibilityPydanticValidationFailure(
             exception_class=type(error).__name__,

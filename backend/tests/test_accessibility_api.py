@@ -387,8 +387,77 @@ class AccessibilityApiTests(AccessibilityApiHarness, unittest.TestCase):
         response = self.post(content={})
         self.assertEqual(response.status_code, 422)
 
-    def test_response_score_is_74(self) -> None:
-        self.assertEqual(self.post().json()["accessibility_score"], 74)
+    def test_response_score_is_deterministic_for_finding_severities(self) -> None:
+        payload = valid_response_payload()
+        payload["findings"] = payload["findings"][:3]
+        for finding, severity in zip(
+            payload["findings"],
+            ("high", "medium", "low"),
+        ):
+            finding["severity"] = severity
+        payload["accessibility_score"] = 1
+        payload["summary"] = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        expected_strengths = copy.deepcopy(payload["strengths"])
+        expected_standards = copy.deepcopy(payload["reviewed_standards"])
+        self.complete.return_value = result(json.dumps(payload))
+
+        response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["accessibility_score"], 80)
+        self.assertEqual(response.json()["strengths"], expected_strengths)
+        self.assertEqual(response.json()["reviewed_standards"], expected_standards)
+        self.assertEqual(self.complete.call_count, 1)
+
+    def test_response_summary_is_deterministic_for_finding_severities(self) -> None:
+        payload = valid_response_payload()
+        payload["findings"] = payload["findings"][:4]
+        for finding, severity in zip(
+            payload["findings"],
+            ("critical", "medium", "medium", "low"),
+        ):
+            finding["severity"] = severity
+        payload["accessibility_score"] = 99
+        payload["summary"] = {"critical": 0, "high": 3, "medium": 0, "low": 0}
+        self.complete.return_value = result(json.dumps(payload))
+
+        response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["summary"],
+            {"critical": 1, "high": 0, "medium": 2, "low": 1},
+        )
+        self.assertEqual(response.json()["accessibility_score"], 61)
+
+    def test_empty_findings_have_full_score_without_certification_claim(self) -> None:
+        payload = valid_response_payload()
+        payload["findings"] = []
+        payload["accessibility_score"] = 0
+        payload["summary"] = {"critical": 1, "high": 1, "medium": 1, "low": 1}
+        self.complete.return_value = result(json.dumps(payload))
+
+        response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["summary"], {"critical": 0, "high": 0, "medium": 0, "low": 0})
+        self.assertEqual(response.json()["accessibility_score"], 100)
+        self.assertEqual(response.json()["review_disclaimer"], REVIEW_DISCLAIMER)
+        self.assertNotIn("certified compliant", response.text.casefold())
+
+    def test_accessibility_score_is_clamped_at_zero(self) -> None:
+        payload = valid_response_payload()
+        payload["findings"] = [
+            {**payload["findings"][0], "id": f"critical-{index}", "severity": "critical"}
+            for index in range(5)
+        ]
+        payload["accessibility_score"] = 100
+        self.complete.return_value = result(json.dumps(payload))
+
+        response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["accessibility_score"], 0)
 
     def test_response_has_six_findings(self) -> None:
         self.assertEqual(len(self.post().json()["findings"]), 6)
@@ -809,7 +878,7 @@ class AccessibilityReliabilityTests(AccessibilityApiHarness, unittest.TestCase):
 
     def test_empty_malformed_and_schema_invalid_output_are_repaired_once(self) -> None:
         schema_invalid = valid_response_payload()
-        schema_invalid["summary"]["high"] = 1
+        del schema_invalid["findings"][0]["issue"]
         invalid_outputs = ("", "not-json", json.dumps(schema_invalid))
         for invalid_output in invalid_outputs:
             with self.subTest(invalid_output=invalid_output[:20]):
@@ -829,6 +898,17 @@ class AccessibilityReliabilityTests(AccessibilityApiHarness, unittest.TestCase):
 
     def test_invalid_repair_returns_502_without_a_third_call(self) -> None:
         self.complete.side_effect = [result(""), result("invalid repair")]
+
+        response = self.post()
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(self.complete.call_count, 2)
+
+    def test_unsupported_finding_severity_fails_after_one_repair(self) -> None:
+        invalid = valid_response_payload()
+        invalid["findings"][0]["severity"] = "blocker"
+        invalid_output = json.dumps(invalid)
+        self.complete.side_effect = [result(invalid_output), result(invalid_output)]
 
         response = self.post()
 
@@ -864,6 +944,46 @@ class AccessibilityReliabilityTests(AccessibilityApiHarness, unittest.TestCase):
 
 
 class AccessibilitySafetyTests(AccessibilityApiHarness, unittest.TestCase):
+    def test_review_prompt_requires_broad_evidence_sensitive_coverage(self) -> None:
+        for phrase in (
+            "1. Structure and headings",
+            "2. Labels and instructions",
+            "3. Required fields",
+            "4. Validation and error identification",
+            "5. Error-correction suggestions",
+            "6. Choice controls and option clarity",
+            "7. Keyboard requirements",
+            "8. Focus visibility and post-action focus",
+            "9. Status and result announcements",
+            "10. Semantic component selection",
+            "11. Responsive reflow",
+            "12. Color contrast when colors are supplied",
+            "Do not stop after one finding",
+            "a grounded accessibility finding",
+            "a supported strength",
+            "a behavior that is not specified",
+            "a behavior that cannot be verified from static content",
+            "a conclusion that the area is not applicable",
+            "The requirement does not specify",
+            "The structured specification does not define",
+            "For financial confirmation flows",
+            "Amount format and range instructions",
+            "Currency clarity",
+            "Available-balance presentation",
+            "Required-field error association",
+            "Review-step clarity",
+            "Confirmation and cancellation behavior",
+            "Success or failure announcement",
+            "keyboard behavior was tested",
+            "focus behavior was observed",
+            "screen-reader output was tested",
+            "responsive behavior was tested",
+            "contrast failure unless reliably calculated",
+            "Do not claim WCAG conformance or certification",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ACCESSIBILITY_REVIEW_PROMPT)
+
     def test_logs_and_browser_errors_exclude_sensitive_input_output_and_key(self) -> None:
         private_requirement = "Private business details for account 93817."
         private_output = json.dumps({"review_name": "PRIVATE_MODEL_OUTPUT_9472"})
@@ -886,9 +1006,9 @@ class AccessibilitySafetyTests(AccessibilityApiHarness, unittest.TestCase):
             self.assertNotIn(sensitive_value, logs)
             self.assertNotIn(sensitive_value, response.text)
         self.assertIn("use_case_id=uc06", logs)
-        self.assertIn("validation_path=", logs)
-        self.assertIn("validation_type=missing", logs)
-        self.assertIn("validation_message=Required response field is missing.", logs)
+        self.assertIn("validation_path=payload", logs)
+        self.assertIn("validation_type=normalization_error", logs)
+        self.assertIn("validation_message=Payload normalization failed.", logs)
 
     def test_structured_input_is_not_logged_on_validation_failure(self) -> None:
         private_content = {"private_identifier": "SENSITIVE_STRUCTURED_VALUE_238"}
