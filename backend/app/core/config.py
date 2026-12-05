@@ -151,5 +151,51 @@ class UC3LLMConfig:
         )
 
 
+@dataclass(frozen=True)
+class UC6LLMConfig:
+    provider: str
+    model: str
+    api_key: str
+    timeout_seconds: float
+    max_output_tokens: int
+
+    @classmethod
+    def from_env(cls) -> "UC6LLMConfig":
+        provider = os.getenv("UC6_LLM_PROVIDER", "gemini").strip().lower()
+        if provider != "gemini":
+            raise LLMConfigurationError("UC6_LLM_PROVIDER must be gemini")
+
+        try:
+            max_output_tokens = int(
+                os.getenv("UC6_LLM_MAX_OUTPUT_TOKENS", "3000").strip()
+            )
+            timeout_seconds = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "60").strip())
+        except ValueError as error:
+            raise LLMConfigurationError("UC6 LLM settings are invalid") from error
+
+        if (
+            max_output_tokens <= 0
+            or timeout_seconds <= 0
+            or not math.isfinite(timeout_seconds)
+        ):
+            raise LLMConfigurationError("UC6 LLM settings are invalid")
+
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise LLMConfigurationError("GEMINI_API_KEY is not configured")
+
+        model = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
+        if not model:
+            raise LLMConfigurationError("GEMINI_MODEL is not configured")
+
+        return cls(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            timeout_seconds=timeout_seconds,
+            max_output_tokens=max_output_tokens,
+        )
+
+
 def get_settings() -> LLMConfig:
     return LLMConfig.from_env()
