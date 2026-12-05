@@ -3,7 +3,8 @@ import type { FormResponse } from "../types/form";
 import type { ScreenResponse } from "../types/screen";
 import type { WireframeResponse } from "../types/wireframe";
 import type { AccessibilityReviewResponse } from "../types/accessibility";
-interface JsonPreviewProps { data: WireframeResponse | ScreenResponse | FormResponse | AccessibilityReviewResponse; }
+import type { UITestSuiteResponse } from "../types/uiTest";
+interface JsonPreviewProps { data: WireframeResponse | ScreenResponse | FormResponse | AccessibilityReviewResponse | UITestSuiteResponse; }
 
 export function JsonPreview({ data }: JsonPreviewProps) {
   const [copyLabel, setCopyLabel] = useState("Copy JSON");
