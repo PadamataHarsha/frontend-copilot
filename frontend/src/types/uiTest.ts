@@ -73,7 +73,7 @@ export interface UITestCase {
   category: UITestCategory;
   priority: UITestPriority;
   level: UITestLevel;
-  source_ids?: string[];
+  source_ids: string[];
   preconditions: string[];
   test_data: UITestDataItem[];
   steps: string[];

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.clients.gemini_client import GeminiClient
 from app.clients.llm_client import (
@@ -34,6 +34,7 @@ from app.schemas.ui_test import (
     UITestSuiteRequest,
     UITestSuiteResponse,
     UITestSuiteSummary,
+    _trim_natural_language,
 )
 
 
@@ -114,6 +115,106 @@ _LEVEL_ALIASES = {
     "integration-test": "integration",
     "component-test": "component",
 }
+
+
+class _CandidateTestCase(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: object = None
+    title: object = None
+    description: object = None
+    category: object = None
+    priority: object = None
+    level: object = None
+    source_ids: object = None
+    preconditions: object = None
+    test_data: object = None
+    steps: object = None
+    expected_results: object = None
+    tags: object = None
+
+
+class _CandidateSuite(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    suite_name: object = None
+    suite_description: object = None
+    source_type: object = None
+    summary: object = None
+    test_cases: list[_CandidateTestCase]
+    coverage_notes: object = None
+    generation_disclaimer: object = None
+
+
+class _CandidateSafetyError(ValueError):
+    def __init__(self, path: str) -> None:
+        super().__init__("Executable content is not allowed.")
+        self.path = path
+
+
+def _sanitize_candidate_text(value: object, path: str) -> object:
+    if not isinstance(value, str):
+        return value
+    try:
+        return _trim_natural_language(value, allow_blank=True)
+    except ValueError as error:
+        raise _CandidateSafetyError(path) from error
+
+
+def _sanitize_candidate_field(value: object, path: str) -> object:
+    if isinstance(value, list):
+        return [
+            _sanitize_candidate_text(item, f"{path}.{index}")
+            for index, item in enumerate(value)
+        ]
+    return _sanitize_candidate_text(value, path)
+
+
+def _sanitize_candidate_payload(payload: dict) -> None:
+    for field in ("suite_name", "suite_description"):
+        if field in payload:
+            payload[field] = _sanitize_candidate_text(payload[field], field)
+    if "coverage_notes" in payload:
+        payload["coverage_notes"] = _sanitize_candidate_field(
+            payload["coverage_notes"],
+            "coverage_notes",
+        )
+
+    cases = payload.get("test_cases")
+    if not isinstance(cases, list):
+        return
+    for case_index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            continue
+        for field in ("title", "description"):
+            if field in case:
+                case[field] = _sanitize_candidate_text(
+                    case[field],
+                    f"test_cases.{case_index}.{field}",
+                )
+        for field in (
+            "preconditions",
+            "steps",
+            "expected_results",
+        ):
+            if field in case:
+                case[field] = _sanitize_candidate_field(
+                    case[field],
+                    f"test_cases.{case_index}.{field}",
+                )
+        test_data = case.get("test_data")
+        if isinstance(test_data, list):
+            for data_index, item in enumerate(test_data):
+                if not isinstance(item, dict):
+                    continue
+                for field in ("name", "description"):
+                    if field in item:
+                        item[field] = _sanitize_candidate_text(
+                            item[field],
+                            f"test_cases.{case_index}.test_data.{data_index}.{field}",
+                        )
+
+
 _REPAIR_SYSTEM_PROMPT = (
     "Repair the supplied UC13 UI test suite to match the required contract. "
     "Preserve valid test coverage. Each test case must contain 1 to 30 unique "
@@ -570,7 +671,19 @@ def _parse_and_validate(
         ) from error
 
     try:
-        normalized = _normalize_payload(payload, request)
+        candidate = _CandidateSuite.model_validate(payload)
+    except ValidationError as error:
+        raise _UC13ValidationFailure(
+            exception_class=type(error).__name__,
+            diagnostics=_validation_diagnostics(error),
+            **metadata,
+        ) from error
+
+    try:
+        normalized = _normalize_payload(
+            candidate.model_dump(mode="python", exclude_unset=True),
+            request,
+        )
     except _UC13NormalizationError as error:
         raise _UC13NormalizationFailure(
             exception_class=type(error).__name__,
@@ -583,6 +696,18 @@ def _parse_and_validate(
         raw_cases = normalized.get("test_cases")
         if not isinstance(raw_cases, list):
             raise _UC13NormalizationError
+        try:
+            _sanitize_candidate_payload(normalized)
+        except _CandidateSafetyError as error:
+            raise _UC13ValidationFailure(
+                exception_class=type(error).__name__,
+                diagnostics=((
+                    error.path,
+                    "value_error",
+                    "Response value contains executable content.",
+                ),),
+                **metadata,
+            ) from error
         validated_cases = []
         for index, raw_case in enumerate(raw_cases):
             try:

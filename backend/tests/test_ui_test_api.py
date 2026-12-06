@@ -306,6 +306,65 @@ class UITestCaseSchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             UITestCase.model_validate(valid_test_case(title="  "))
 
+    def test_test_design_language_is_allowed_in_titles_and_descriptions(self) -> None:
+        sentences = (
+            "Verify that a replacement flight can be selected.",
+            "Confirm that cancellation returns the traveler to the flight summary.",
+            "Validate that the rebooking result is announced.",
+            "Test keyboard access to the alternative-flight selector.",
+        )
+        for field in ("title", "description"):
+            for sentence in sentences:
+                with self.subTest(field=field, sentence=sentence):
+                    case = UITestCase.model_validate(
+                        valid_test_case(**{field: sentence})
+                    )
+                    self.assertEqual(getattr(case, field), sentence)
+
+    def test_natural_execution_outcome_wording_is_allowed_in_design_text(self) -> None:
+        sentences = (
+            "This test passed.",
+            "This test failed.",
+            "The automated test was executed successfully.",
+            "The test run completed.",
+            "This scenario failed during execution.",
+        )
+        for field in ("title", "description"):
+            for sentence in sentences:
+                with self.subTest(field=field, sentence=sentence):
+                    case = UITestCase.model_validate(
+                        valid_test_case(**{field: sentence})
+                    )
+                    self.assertEqual(getattr(case, field), sentence)
+
+    def test_expected_ui_and_business_outcomes_are_allowed(self) -> None:
+        results = (
+            "A success message is displayed.",
+            "The failed rebooking result is announced.",
+            "The cancellation is completed.",
+        )
+        for result in results:
+            with self.subTest(result=result):
+                case = UITestCase.model_validate(
+                    valid_test_case(expected_results=[result])
+                )
+                self.assertEqual(case.expected_results, [result])
+
+    def test_expected_results_allow_test_status_language(self) -> None:
+        results = (
+            "This test passed.",
+            "This test failed.",
+            "The automated test was executed successfully.",
+            "The test run completed.",
+            "This scenario failed during execution.",
+        )
+        for result in results:
+            with self.subTest(result=result):
+                case = UITestCase.model_validate(
+                    valid_test_case(expected_results=[result])
+                )
+                self.assertEqual(case.expected_results, [result])
+
     def test_empty_steps_are_rejected(self) -> None:
         with self.assertRaises(ValidationError):
             UITestCase.model_validate(valid_test_case(steps=[]))
@@ -340,13 +399,12 @@ class UITestCaseSchemaTests(unittest.TestCase):
         case = UITestCase.model_validate(valid_test_case(steps=steps))
         self.assertEqual(case.steps, steps)
 
-    def test_explicit_test_execution_instructions_and_claims_are_rejected(self) -> None:
+    def test_executable_test_runner_syntax_is_rejected(self) -> None:
         rejected_steps = (
-            "Run the automated test.",
-            "Execute the test script.",
-            "The test passed.",
-            "The test failed.",
-            "Confirm that the test passed.",
+            "pytest tests/test_ui_test_api.py",
+            "npm test",
+            "npx playwright test",
+            "expect(page.locator('#submit')).toBeVisible()",
         )
         for step in rejected_steps:
             with self.subTest(step=step):
@@ -454,10 +512,23 @@ class UITestCaseSchemaTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(case.test_data[0].value, value)
-        with self.assertRaises(ValidationError):
-            UITestCase.model_validate(
-                valid_test_case(title="The test passed.")
-            )
+        case = UITestCase.model_validate(
+            valid_test_case(title="The test passed.")
+        )
+        self.assertEqual(case.title, "The test passed.")
+
+    def test_natural_fields_reject_unmistakable_executable_payloads(self) -> None:
+        unsafe_steps = (
+            "<script>alert(1)</script>",
+            "javascript:alert(1)",
+            "bash -c 'echo unsafe'",
+            "DROP TABLE requests",
+            "pytest tests/test_ui_test_api.py",
+        )
+        for step in unsafe_steps:
+            with self.subTest(step=step):
+                with self.assertRaises(ValidationError):
+                    UITestCase.model_validate(valid_test_case(steps=[step]))
 
     def test_blank_test_data_fields_are_rejected(self) -> None:
         for name, value in (
@@ -1007,6 +1078,123 @@ class UITestApiTests(unittest.TestCase):
             maintenance.json()["test_cases"][0]["title"],
         )
 
+    def test_unseen_domain_natural_language_outputs_validate(self) -> None:
+        domains = (
+            (
+                "employee leave",
+                valid_request("requirement", "Create an employee leave request."),
+                "Select an employee from the available employee list.",
+                [],
+            ),
+            (
+                "healthcare appointment",
+                valid_request(
+                    "screen",
+                    {
+                        "sections": [{"components": [{"id": "provider-choice"}]}],
+                        "actions": [{"id": "continue-appointment"}],
+                    },
+                ),
+                "Select a provider from the available appointment options.",
+                ["provider-choice", "not-submitted"],
+            ),
+            (
+                "scholarship application",
+                valid_request(
+                    "form",
+                    {
+                        "sections": [{"fields": [{"id": "award-category"}]}],
+                        "actions": [{"id": "submit-application"}],
+                    },
+                ),
+                "Select an award from the eligible scholarship options.",
+                ["award-category", "not-submitted"],
+            ),
+            (
+                "hotel reservation",
+                valid_request(
+                    "screen",
+                    {
+                        "sections": [{"components": [{"id": "room-choice"}]}],
+                        "actions": [{"id": "confirm-reservation"}],
+                    },
+                ),
+                "Select a room from the available room options.",
+                ["room-choice", "not-submitted"],
+            ),
+            (
+                "subscription cancellation",
+                valid_request("requirement", "Cancel a subscription and review its status."),
+                "Select a reason from the available cancellation reasons.",
+                [],
+            ),
+            (
+                "vendor onboarding",
+                valid_request(
+                    "form",
+                    {
+                        "sections": [{"fields": [{"id": "vendor-category"}]}],
+                        "actions": [{"id": "submit-vendor"}],
+                    },
+                ),
+                "Select a category from the available vendor categories.",
+                ["vendor-category", "not-submitted"],
+            ),
+            (
+                "expense reimbursement",
+                valid_request("requirement", "Review an employee expense reimbursement."),
+                "Select a cost center from the eligible cost centers.",
+                [],
+            ),
+            (
+                "warranty registration",
+                valid_request(
+                    "screen",
+                    {
+                        "sections": [{"components": [{"id": "product-choice"}]}],
+                        "actions": [{"id": "register-product"}],
+                    },
+                ),
+                "Select a product from the registered product options.",
+                ["product-choice", "not-submitted"],
+            ),
+        )
+        self.complete.side_effect = [
+            provider_result(
+                valid_suite_payload(
+                    suite_name=f"{domain.title()} Suite",
+                    test_cases=[
+                        valid_test_case(
+                            title=f"Review the {domain} request",
+                            description=f"Verify that the {domain} request can be reviewed.",
+                            source_ids=source_ids,
+                            test_data=[],
+                            steps=[step],
+                            expected_results=[
+                                "The request is completed and its status is announced."
+                            ],
+                        )
+                    ],
+                )
+            )
+            for domain, _, step, source_ids in domains
+        ]
+
+        for domain, request, step, source_ids in domains:
+            with self.subTest(domain=domain):
+                response = self.post(request)
+                self.assertEqual(response.status_code, 200)
+                case = response.json()["test_cases"][0]
+                self.assertEqual(case["steps"], [step])
+                expected_source_ids = (
+                    []
+                    if request["content_type"] == "requirement"
+                    else [source_ids[0]]
+                )
+                self.assertEqual(case["source_ids"], expected_source_ids)
+
+        self.assertEqual(self.complete.call_count, len(domains))
+
     def test_fixed_customer_deposit_suite_is_not_a_runtime_fallback(self) -> None:
         self.complete.return_value = provider_result(
             valid_suite_payload(
@@ -1435,24 +1623,20 @@ class UITestApiTests(unittest.TestCase):
         self.assertGreater(repair_content.count("z"), 3900)
         self.assertLessEqual(repair_content.count("z"), 4000)
 
-    def test_generated_test_cases_do_not_claim_execution_or_pass_status(self) -> None:
+    def test_natural_execution_outcome_words_do_not_trigger_repair(self) -> None:
         invalid = valid_suite_payload(
             test_cases=[valid_test_case(title="This test passed.")]
         )
-        self.complete.side_effect = [
-            provider_result(invalid),
-            provider_result(valid_suite_payload()),
-        ]
+        self.complete.return_value = provider_result(invalid)
         response = self.post()
         self.assertEqual(response.status_code, 200)
-        response_text = json.dumps(response.json()).casefold()
-        self.assertNotIn("this test passed", response_text)
-        self.assertNotIn("tests passed", response_text)
+        self.assertEqual(response.json()["test_cases"][0]["title"], "This test passed.")
+        self.assertEqual(self.complete.call_count, 1)
 
     def test_unsafe_step_output_is_repaired_once(self) -> None:
         invalid = valid_suite_payload()
         invalid["test_cases"][0]["steps"] = [
-            "Run the automated test and confirm that it passed."
+            "pytest tests/test_ui_test_api.py"
         ]
         self.complete.side_effect = [
             provider_result(invalid),
@@ -1465,11 +1649,11 @@ class UITestApiTests(unittest.TestCase):
         self.assertEqual(self.complete.call_count, 2)
 
         repair_system, repair_content = self.complete.call_args_list[1].args
-        self.assertIn("must not contain executable code", repair_system)
+        self.assertIn("test-runner syntax", repair_system)
         self.assertIn("Steps must describe user actions only", repair_content)
 
     def test_safe_value_error_diagnostic_does_not_log_step_text(self) -> None:
-        private_step = "Run SECRET_TEST_VALUE and confirm that the test passed."
+        private_step = "rm -rf /SECRET_TEST_VALUE"
         invalid = valid_suite_payload()
         invalid["test_cases"][0]["steps"] = [private_step]
         self.complete.side_effect = [

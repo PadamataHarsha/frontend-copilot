@@ -18,8 +18,8 @@ Allowed test_focus values: functional, validation, negative, boundary, condition
 Safety requirements:
 
 - Test-data values must be short, neutral, synthetic placeholders.
-- Use values such as "Sample account", "100.00", "Option A", and
-  "sample.transfer@example.test". Any synthetic email must use the reserved
+- Use values such as "Sample item", "100.00", "Option A", and
+  "sample.user@example.test". Any synthetic email must use the reserved
   ".test" domain; never generate an address on a real or public domain.
 - Do not generate credentials, tokens, passwords, commands, URLs, SQL,
   account numbers, phone numbers, government IDs, or long numeric identifiers.

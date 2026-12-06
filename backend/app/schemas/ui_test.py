@@ -46,7 +46,7 @@ _EXECUTABLE_OR_SENSITIVE_PATTERN = re.compile(
     r"^\s*(?:echo|cat|rm|mkdir|touch|chmod|bash|sh|zsh|python3?|node|npm|"
     r"powershell|cmd(?:\.exe)?)\s+|"
     r"\brm\s+-rf\b|"
-    r"\b(?:insert\s+into|update\s+\w+\s+set|delete\s+from|"
+    r"\b(?:update\s+\w+\s+set|delete\s+from|"
     r"drop\s+(?:table|database)|alter\s+table)\b|"
     r"\b(?:api[_ -]?key|password|secret|token|authorization|bearer)"
     r"\s*[:=]\s*\S+",
@@ -68,6 +68,21 @@ _EXECUTION_CLAIM_PATTERN = re.compile(
     r"(?:tests?|test\s+(?:script|suite|case)|suite)\s+"
     r"(?:(?:has|have|was|were)\s+)?(?:been\s+)?"
     r"(?:run|ran|executed|passed|failed|succeeded|completed)\b",
+    re.IGNORECASE,
+)
+_UNSAFE_NATURAL_LANGUAGE_PATTERN = re.compile(
+    r"<\s*script\b[^>]*>|</\s*script\s*>|"
+    r"javascript\s*:|data\s*:\s*text/html|"
+    r"\b(?:eval|exec)\s*\(|"
+    r"(?:^|[\n;&|]\s*)(?:sudo\s+)?(?:curl|wget|powershell|cmd\.exe|"
+    r"echo|cat|rm|mkdir|touch|chmod|bash|sh|zsh|python3?|node|npm)\s+|"
+    r"\brm\s+-rf\b|"
+    r"\b(?:insert\s+into|update\s+\w+\s+set|delete\s+from|"
+    r"drop\s+(?:table|database)|truncate\s+table|alter\s+table)\b|"
+    r"(?:^|[\n;&|]\s*)(?:pytest|jest|vitest|mocha)\b|"
+    r"\b(?:npx\s+playwright\s+test|playwright\s+test|"
+    r"cypress\s+run|npm\s+test|python\s+-m\s+(?:pytest|unittest))\b|"
+    r"\b(?:describe|it|test|expect)\s*\(",
     re.IGNORECASE,
 )
 _SQL_SELECT_PATTERN = re.compile(
@@ -97,6 +112,20 @@ def _trim_nonblank(value: object) -> object:
             raise ValueError("Executable or sensitive content is not allowed.")
         if _EXECUTION_CLAIM_PATTERN.search(value):
             raise ValueError("A test specification cannot claim execution.")
+    return value
+
+
+def _trim_natural_language(
+    value: object,
+    *,
+    allow_blank: bool = False,
+) -> object:
+    if isinstance(value, str):
+        value = value.strip()
+        if not value and not allow_blank:
+            raise ValueError("Text must not be blank.")
+        if _UNSAFE_NATURAL_LANGUAGE_PATTERN.search(value):
+            raise ValueError("Executable content is not allowed.")
     return value
 
 
@@ -229,9 +258,14 @@ class UITestDataItem(BaseModel):
     value: str = Field(min_length=1, max_length=500)
     description: str = Field(min_length=1, max_length=300)
 
-    @field_validator("name", "value", "description", mode="before")
+    @field_validator("name", "description", mode="before")
     @classmethod
-    def validate_text(cls, value: object) -> object:
+    def validate_natural_text(cls, value: object) -> object:
+        return _trim_natural_language(value)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def validate_value(cls, value: object) -> object:
         value = _trim_nonblank(value)
         if isinstance(value, str) and _SENSITIVE_VALUE_PATTERN.search(value):
             raise ValueError("Sensitive test data is not allowed.")
@@ -254,13 +288,16 @@ class UITestCase(BaseModel):
 
     @field_validator(
         "id",
-        "title",
-        "description",
         mode="before",
     )
     @classmethod
     def validate_text_fields(cls, value: object) -> object:
         return _trim_nonblank(value)
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def validate_test_design_text(cls, value: object) -> object:
+        return _trim_natural_language(value)
 
     @field_validator("source_ids", mode="before")
     @classmethod
@@ -324,11 +361,18 @@ class UITestCase(BaseModel):
             raise ValueError("Tags must use lowercase kebab case.")
         return values
 
-    @field_validator("preconditions", "steps", "expected_results")
+    @field_validator("preconditions", "steps")
     @classmethod
     def validate_list_text(cls, values: list[str]) -> list[str]:
         for value in values:
-            _trim_nonblank(value)
+            _trim_natural_language(value)
+        return values
+
+    @field_validator("expected_results")
+    @classmethod
+    def validate_expected_result_text(cls, values: list[str]) -> list[str]:
+        for value in values:
+            _trim_natural_language(value)
         return values
 
 
@@ -346,7 +390,7 @@ class UITestSuiteResponse(BaseModel):
     @field_validator("suite_name", "suite_description", mode="before")
     @classmethod
     def validate_text_fields(cls, value: object) -> object:
-        return _trim_nonblank(value)
+        return _trim_natural_language(value)
 
     @field_validator("coverage_notes", mode="before")
     @classmethod
@@ -362,7 +406,7 @@ class UITestSuiteResponse(BaseModel):
     @classmethod
     def validate_coverage_note_text(cls, values: list[str]) -> list[str]:
         for value in values:
-            _trim_nonblank(value)
+            _trim_natural_language(value)
         return values
 
     @model_validator(mode="after")
