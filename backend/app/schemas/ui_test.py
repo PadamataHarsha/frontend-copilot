@@ -42,29 +42,42 @@ _EXECUTABLE_OR_SENSITIVE_PATTERN = re.compile(
     r"javascript\s*:|data\s*:\s*text/html|"
     r"\b(?:eval|exec)\s*\(|"
     r"\b(?:sudo|curl|wget|powershell|cmd\.exe)\b|"
+    r"\bAIza[0-9A-Za-z_-]{30,}\b|"
     r"^\s*(?:echo|cat|rm|mkdir|touch|chmod|bash|sh|zsh|python3?|node|npm|"
     r"powershell|cmd(?:\.exe)?)\s+|"
     r"\brm\s+-rf\b|"
-    r"\b(?:select\s+.+\s+from|insert\s+into|update\s+\w+\s+set|"
-    r"delete\s+from|drop\s+(?:table|database)|alter\s+table)\b|"
+    r"\b(?:insert\s+into|update\s+\w+\s+set|delete\s+from|"
+    r"drop\s+(?:table|database)|alter\s+table)\b|"
     r"\b(?:api[_ -]?key|password|secret|token|authorization|bearer)"
     r"\s*[:=]\s*\S+",
     re.IGNORECASE,
 )
 _SENSITIVE_VALUE_PATTERN = re.compile(
     r"\b\d{7,}\b|"
-    r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|"
+    r"\b(?!(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.test)(?![A-Z0-9.-])\b)"
+    r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|"
     r"(?<!\d)(?:\+?1[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)"
     r"\d{3}[\s.-]?\d{4}(?!\d)|"
     r"\b(?:bearer\s+)[A-Z0-9._~-]{12,}",
     re.IGNORECASE,
 )
 _EXECUTION_CLAIM_PATTERN = re.compile(
-    r"\b(?:has|have|was|were|already)\s+(?:been\s+)?"
-    r"(?:passed|executed|run successfully)\b|"
-    r"\bpassed successfully\b|"
-    r"\b(?:test|tests|test case|test suite)\s+(?:has\s+)?"
-    r"(?:passed|executed|ran)\b",
+    r"\b(?:run|execute|automate|invoke)\s+(?:(?:the|a|an)\s+)?"
+    r"(?:automated\s+)?(?:tests?|test\s+(?:script|suite|case|runner))\b|"
+    r"\b(?:(?:the|all)\s+)?(?:generated\s+)?"
+    r"(?:tests?|test\s+(?:script|suite|case)|suite)\s+"
+    r"(?:(?:has|have|was|were)\s+)?(?:been\s+)?"
+    r"(?:run|ran|executed|passed|failed|succeeded|completed)\b",
+    re.IGNORECASE,
+)
+_SQL_SELECT_PATTERN = re.compile(
+    r"\bselect\s+.+\s+from\b",
+    re.IGNORECASE,
+)
+_UI_DROPDOWN_SELECTION_PATTERN = re.compile(
+    r"^\s*select\s+(?:(?:a|an|the|valid|your)\s+)?"
+    r"[\w-]+(?:\s+[\w-]+)*\s+from\s+"
+    r"(?:the\s+)?[\w-]+(?:\s+[\w-]+)*\s+dropdown\.?\s*$",
     re.IGNORECASE,
 )
 
@@ -74,7 +87,13 @@ def _trim_nonblank(value: object) -> object:
         value = value.strip()
         if not value:
             raise ValueError("Text must not be blank.")
-        if _EXECUTABLE_OR_SENSITIVE_PATTERN.search(value):
+        if (
+            _EXECUTABLE_OR_SENSITIVE_PATTERN.search(value)
+            or (
+                _SQL_SELECT_PATTERN.search(value)
+                and not _UI_DROPDOWN_SELECTION_PATTERN.search(value)
+            )
+        ):
             raise ValueError("Executable or sensitive content is not allowed.")
         if _EXECUTION_CLAIM_PATTERN.search(value):
             raise ValueError("A test specification cannot claim execution.")
