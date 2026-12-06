@@ -1,4 +1,4 @@
-export type UseCaseId = "uc01" | "uc02" | "uc03" | "uc06";
+export type UseCaseId = "uc01" | "uc02" | "uc03" | "uc06" | "uc13";
 
 export interface UseCaseConfig {
   id: UseCaseId;
@@ -42,5 +42,14 @@ export const useCases: UseCaseConfig[] = [
       "Review a requirement, screen, or form specification for potential accessibility risks and strengths.",
     badge: "A",
     category: "Quality & Compliance",
+  },
+  {
+    id: "uc13",
+    shortLabel: "UC13",
+    title: "UI Test Case Generator",
+    description:
+      "Convert a requirement, screen, or form specification into structured UI test cases covering behavior, validation, accessibility, and responsiveness.",
+    badge: "T",
+    category: "Quality & Testing",
   },
 ];
