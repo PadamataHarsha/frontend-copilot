@@ -30,6 +30,7 @@ from app.prompts.ui_test_prompt import UI_TEST_GENERATION_PROMPT
 from app.schemas.ui_test import (
     GENERATION_DISCLAIMER,
     ID_PATTERN,
+    TestFocus,
     UITestCase,
     UITestSuiteRequest,
     UITestSuiteResponse,
@@ -115,6 +116,40 @@ _LEVEL_ALIASES = {
     "integration-test": "integration",
     "component-test": "component",
 }
+_FOCUS_CATEGORIES = {
+    "functional": "positive",
+    "validation": "validation",
+    "negative": "negative",
+    "boundary": "boundary",
+    "conditional": "conditional",
+    "accessibility": "accessibility",
+    "responsive": "responsive",
+    "file-upload": "file-upload",
+    "keyboard": "keyboard",
+    "status": "status",
+}
+_FOCUS_TAGS = {
+    focus: focus
+    for focus in (
+        "functional",
+        "validation",
+        "negative",
+        "boundary",
+        "conditional",
+        "accessibility",
+        "responsive",
+        "file-upload",
+        "keyboard",
+        "status",
+    )
+}
+_ABSOLUTE_COVERAGE_PATTERN = re.compile(
+    r"\ball\s+(?:requested\s+)?(?:focus\s+)?(?:areas?|requirements?)"
+    r"\s+(?:(?:are|have been|were)\s+)?(?:fully\s+)?covered\b|"
+    r"\b(?:complete|full)\s+coverage\b"
+    r"(?:\s+(?:was|has been|is))?\s+(?:fully\s+)?(?:achieved|covered)\b",
+    re.IGNORECASE,
+)
 
 
 class _CandidateTestCase(BaseModel):
@@ -652,6 +687,104 @@ def _build_summary(test_cases: list[UITestCase]) -> UITestSuiteSummary:
     )
 
 
+def _analyze_requested_focus(
+    test_cases: list[UITestCase],
+    requested_focus: list[TestFocus],
+) -> tuple[list[TestFocus], list[TestFocus]]:
+    covered_focus = [
+        focus
+        for focus in requested_focus
+        if any(
+            case.category == _FOCUS_CATEGORIES[focus]
+            or focus in case.tags
+            for case in test_cases
+        )
+    ]
+    covered_set = set(covered_focus)
+    missing_focus = [
+        focus for focus in requested_focus if focus not in covered_set
+    ]
+    return covered_focus, missing_focus
+
+
+def _correct_coverage_notes(
+    coverage_notes: list[str],
+    missing_focus: list[TestFocus],
+) -> list[str]:
+    notes: list[str] = []
+    seen: set[str] = set()
+    for note in coverage_notes:
+        corrected = _ABSOLUTE_COVERAGE_PATTERN.sub("", note)
+        corrected = re.sub(r"\s+", " ", corrected)
+        corrected = re.sub(r"\s+([,.;!?])", r"\1", corrected)
+        corrected = re.sub(r"^[\s,;:.!?-]+", "", corrected)
+        corrected = re.sub(r"[\s,;:-]+$", "", corrected)
+        if corrected.strip(".!?") and corrected.casefold() not in seen:
+            notes.append(corrected)
+            seen.add(corrected.casefold())
+
+    if missing_focus:
+        quality_note = (
+            "Requested focus not represented by a dedicated case or tag: "
+            + ", ".join(missing_focus)
+            + "."
+        )
+    else:
+        quality_note = (
+            "All requested focus areas are represented by generated cases or tags."
+        )
+
+    if quality_note.casefold() not in seen:
+        if len(notes) < 20:
+            notes.append(quality_note)
+        elif notes:
+            notes[-1] = f"{notes[-1]} {quality_note}"
+    return notes
+
+
+def _finalize_quality(
+    response: UITestSuiteResponse,
+    request: UITestSuiteRequest,
+) -> UITestSuiteResponse:
+    try:
+        _, missing_focus = _analyze_requested_focus(
+            response.test_cases,
+            request.test_focus,
+        )
+        response.coverage_notes = _correct_coverage_notes(
+            response.coverage_notes,
+            missing_focus,
+        )
+
+        if request.content_type in ("screen", "form"):
+            total_case_count = len(response.test_cases)
+            grounded_case_count = sum(
+                bool(test_case.source_ids) for test_case in response.test_cases
+            )
+            source_id_coverage_ratio = (
+                grounded_case_count / total_case_count if total_case_count else 0.0
+            )
+            LOGGER.info(
+                "use_case_id=uc13 quality_metric=source_id_coverage "
+                "content_type=%s total_case_count=%d grounded_case_count=%d "
+                "source_id_coverage_ratio=%.6f",
+                request.content_type,
+                total_case_count,
+                grounded_case_count,
+                source_id_coverage_ratio,
+            )
+
+        case_count = len(response.test_cases)
+        if case_count < 5:
+            LOGGER.info(
+                "use_case_id=uc13 quality_warning=low_case_count case_count=%d",
+                case_count,
+            )
+    except Exception:
+        LOGGER.warning("use_case_id=uc13 quality_analysis=skipped")
+    return response
+
+
 def _parse_and_validate(
     result: LLMCallResult,
     request: UITestSuiteRequest,
@@ -1003,7 +1136,7 @@ class UITestService:
             raise _http_error(error) from error
 
         try:
-            return _parse_and_validate(result, request)
+            response = _parse_and_validate(result, request)
         except LLMFailure as error:
             _log_failure(
                 error,
@@ -1013,6 +1146,8 @@ class UITestService:
             )
             if budget.calls >= MAX_PROVIDER_CALLS:
                 raise _http_error(error) from error
+        else:
+            return _finalize_quality(response, request)
 
         try:
             repaired = budget.call(
@@ -1020,7 +1155,8 @@ class UITestService:
                 _repair_request(result.content, request),
                 purpose="repair",
             )
-            return _parse_and_validate(repaired, request)
+            response = _parse_and_validate(repaired, request)
+            return _finalize_quality(response, request)
         except LLMFailure as error:
             _log_failure(
                 error,

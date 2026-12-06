@@ -31,6 +31,8 @@ from app.schemas.ui_test import (
 )
 from app.services.ui_test_service import (
     UITestService,
+    _analyze_requested_focus,
+    _correct_coverage_notes,
     _parse_and_validate,
 )
 
@@ -953,6 +955,118 @@ class UITestNormalizationTests(unittest.TestCase):
         self.assertEqual(result.coverage_notes, ["First note.", "Second note."])
 
 
+class UITestQualityHelperTests(unittest.TestCase):
+    FOCUS_CATEGORIES = (
+        ("functional", "positive"),
+        ("validation", "validation"),
+        ("negative", "negative"),
+        ("boundary", "boundary"),
+        ("conditional", "conditional"),
+        ("accessibility", "accessibility"),
+        ("responsive", "responsive"),
+        ("file-upload", "file-upload"),
+        ("keyboard", "keyboard"),
+        ("status", "status"),
+    )
+
+    def test_every_focus_category_and_tag_can_represent_coverage(self) -> None:
+        requested = [focus for focus, _ in self.FOCUS_CATEGORIES]
+        category_cases = [
+            UITestCase.model_validate(
+                valid_test_case(
+                    id=f"category-{index}",
+                    category=category,
+                    tags=["miscellaneous"],
+                )
+            )
+            for index, (_, category) in enumerate(self.FOCUS_CATEGORIES)
+        ]
+        self.assertEqual(
+            _analyze_requested_focus(category_cases, requested),
+            (requested, []),
+        )
+
+        tag_cases = [
+            UITestCase.model_validate(
+                valid_test_case(
+                    id=f"tag-{index}",
+                    category="positive",
+                    tags=[focus],
+                )
+            )
+            for index, (focus, _) in enumerate(self.FOCUS_CATEGORIES)
+        ]
+        self.assertEqual(
+            _analyze_requested_focus(tag_cases, requested),
+            (requested, []),
+        )
+
+    def test_missing_focus_preserves_request_order_without_cases(self) -> None:
+        case = UITestCase.model_validate(
+            valid_test_case(category="responsive", tags=["miscellaneous"])
+        )
+        self.assertEqual(
+            _analyze_requested_focus(
+                [case],
+                ["status", "responsive", "keyboard", "functional"],
+            ),
+            (["responsive"], ["status", "keyboard", "functional"]),
+        )
+
+    def test_coverage_notes_remove_absolute_claims_and_keep_useful_notes(self) -> None:
+        notes = _correct_coverage_notes(
+            [
+                "Useful evidence note remains.",
+                "All requested focus areas have been fully covered.",
+                "All requirements are covered.",
+                "Complete coverage was achieved.",
+            ],
+            ["responsive", "status"],
+        )
+        self.assertEqual(
+            notes,
+            [
+                "Useful evidence note remains.",
+                "Requested focus not represented by a dedicated case or tag: responsive, status.",
+            ],
+        )
+        self.assertFalse(any("full coverage" in note.casefold() for note in notes))
+
+    def test_coverage_notes_with_no_missing_focus_are_non_absolute_and_unique(self) -> None:
+        notes = _correct_coverage_notes(
+            [
+                "Useful note.",
+                "All requested areas are covered.",
+                "Useful note.",
+            ],
+            [],
+        )
+        self.assertEqual(
+            notes,
+            [
+                "Useful note.",
+                "All requested focus areas are represented by generated cases or tags.",
+            ],
+        )
+
+    def test_coverage_note_count_stays_at_limit_when_replacing_claim(self) -> None:
+        source_notes = [f"Evidence note {index}." for index in range(19)]
+        source_notes.append("All requirements are covered.")
+        notes = _correct_coverage_notes(source_notes, ["responsive"])
+        self.assertEqual(len(notes), 20)
+        self.assertEqual(
+            notes[-1],
+            "Requested focus not represented by a dedicated case or tag: responsive.",
+        )
+
+    def test_full_note_list_keeps_notes_and_stays_within_limit(self) -> None:
+        source_notes = [f"Evidence note {index}." for index in range(20)]
+        notes = _correct_coverage_notes(source_notes, ["status"])
+        self.assertEqual(len(notes), 20)
+        self.assertTrue(notes[-1].startswith("Evidence note 19."))
+        self.assertTrue(notes[-1].endswith("dedicated case or tag: status."))
+
+
 class UITestApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.environment = patch.dict(
@@ -1278,6 +1392,234 @@ class UITestApiTests(unittest.TestCase):
             ["account-number", "deposit-amount", "submit-deposit"],
         )
 
+    def test_quality_warnings_do_not_repair_or_change_generated_cases(self) -> None:
+        first_case = valid_test_case(
+            id="tc-001",
+            category="positive",
+            source_ids=[],
+            steps=["First step.", "Second step."],
+            expected_results=["First result.", "Second result."],
+        )
+        second_case = valid_test_case(
+            id="tc-002",
+            category="negative",
+            priority="critical",
+            source_ids=[],
+            steps=["Third step."],
+            expected_results=["Third result."],
+        )
+        self.complete.return_value = provider_result(
+            valid_suite_payload(
+                summary={key: 99 for key in valid_suite_payload()["summary"]},
+                test_cases=[first_case, second_case],
+                coverage_notes=["All requested focus areas are fully covered."],
+            )
+        )
+
+        response = self.post(
+            {
+                **valid_request("requirement", "Review the submitted workflow."),
+                "test_focus": ["responsive", "status"],
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.complete.call_count, 1)
+        payload = response.json()
+        self.assertEqual([case["id"] for case in payload["test_cases"]], ["tc-001", "tc-002"])
+        self.assertEqual(payload["test_cases"][0]["steps"], first_case["steps"])
+        self.assertEqual(
+            payload["test_cases"][0]["expected_results"],
+            first_case["expected_results"],
+        )
+        self.assertEqual(payload["test_cases"][1]["steps"], second_case["steps"])
+        self.assertEqual(
+            payload["summary"],
+            {
+                **valid_suite_payload()["summary"],
+                "total": 2,
+                "critical_priority": 1,
+                "high_priority": 1,
+                "positive": 1,
+                "negative": 1,
+            },
+        )
+        self.assertEqual(
+            payload["coverage_notes"],
+            ["Requested focus not represented by a dedicated case or tag: responsive, status."],
+        )
+        self.assertEqual(
+            set(payload),
+            {
+                "suite_name",
+                "suite_description",
+                "source_type",
+                "summary",
+                "test_cases",
+                "coverage_notes",
+                "generation_disclaimer",
+            },
+        )
+
+    def test_quality_analysis_failure_cannot_create_502_or_repair(self) -> None:
+        self.complete.return_value = provider_result(valid_suite_payload())
+        with patch(
+            "app.services.ui_test_service._analyze_requested_focus",
+            side_effect=RuntimeError("quality analysis failed"),
+        ):
+            with self.assertLogs(
+                "app.services.ui_test_service",
+                level="WARNING",
+            ) as logs:
+                response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.complete.call_count, 1)
+        self.assertEqual(len(response.json()["test_cases"]), 1)
+        self.assertIn("quality_analysis=skipped", "\n".join(logs.output))
+
+    def test_empty_structured_source_ids_remain_http_200_with_zero_ratio(self) -> None:
+        self.complete.return_value = provider_result(
+            valid_suite_payload(
+                test_cases=[valid_test_case(source_ids=["unknown-id"])]
+            )
+        )
+        request = valid_request(
+            "screen",
+            {"sections": [{"components": [{"id": "submitted-control"}]}]},
+        )
+
+        with self.assertLogs("app.services.ui_test_service", level="INFO") as logs:
+            response = self.post(request)
+
+        log_text = "\n".join(logs.output)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.complete.call_count, 1)
+        self.assertEqual(response.json()["test_cases"][0]["source_ids"], [])
+        self.assertIn("quality_metric=source_id_coverage", log_text)
+        self.assertIn("content_type=screen", log_text)
+        self.assertIn("total_case_count=1", log_text)
+        self.assertIn("grounded_case_count=0", log_text)
+        self.assertIn("source_id_coverage_ratio=0.000000", log_text)
+        self.assertNotIn("submitted-control", log_text)
+        self.assertNotIn("unknown-id", log_text)
+
+    def test_structured_grounding_metrics_are_aggregate_only(self) -> None:
+        cases = [
+            valid_test_case(
+                id="tc-001",
+                title="PRIVATE_CASE_TITLE",
+                source_ids=["submitted-control"],
+                steps=["PRIVATE_STEP_TEXT"],
+                expected_results=["PRIVATE_EXPECTED_TEXT"],
+                test_data=[],
+            ),
+            valid_test_case(
+                id="tc-002",
+                title="Second private case",
+                priority="critical",
+                category="negative",
+                source_ids=["unknown-id"],
+                steps=["Second step."],
+                expected_results=["Second result."],
+                test_data=[],
+            ),
+        ]
+        for content_type in ("screen", "form"):
+            with self.subTest(content_type=content_type):
+                self.complete.return_value = provider_result(
+                    valid_suite_payload(test_cases=cases)
+                )
+                structured_content = (
+                    {"sections": [{"components": [{"id": "submitted-control"}]}]}
+                    if content_type == "screen"
+                    else {"sections": [{"fields": [{"id": "submitted-control"}]}]}
+                )
+                with self.assertLogs(
+                    "app.services.ui_test_service",
+                    level="INFO",
+                ) as logs:
+                    response = self.post(valid_request(content_type, structured_content))
+
+                log_text = "\n".join(logs.output)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.complete.call_count, 1)
+                self.complete.reset_mock()
+                self.assertEqual(
+                    [case["source_ids"] for case in response.json()["test_cases"]],
+                    [["submitted-control"], []],
+                )
+                self.assertIn(f"content_type={content_type}", log_text)
+                self.assertIn("total_case_count=2", log_text)
+                self.assertIn("grounded_case_count=1", log_text)
+                self.assertIn("source_id_coverage_ratio=0.500000", log_text)
+                for private_value in (
+                    "submitted-control",
+                    "unknown-id",
+                    "PRIVATE_CASE_TITLE",
+                    "PRIVATE_STEP_TEXT",
+                    "PRIVATE_EXPECTED_TEXT",
+                    "test-gemini-api-key",
+                ):
+                    self.assertNotIn(private_value, log_text)
+
+    def test_requirement_quality_analysis_logs_no_grounding_metric(self) -> None:
+        self.complete.return_value = provider_result(
+            valid_suite_payload(
+                test_cases=[
+                    valid_test_case(
+                        source_ids=["guessed-id"],
+                        test_data=[
+                            {
+                                "name": "synthetic",
+                                "value": "UNIQUE_PRIVATE_FIXTURE",
+                                "description": "Synthetic value",
+                            }
+                        ],
+                    )
+                ]
+            )
+        )
+        with self.assertLogs("app.services.ui_test_service", level="INFO") as logs:
+            response = self.post(
+                valid_request("requirement", "Review the submitted workflow.")
+            )
+
+        log_text = "\n".join(logs.output)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.complete.call_count, 1)
+        self.assertNotIn("quality_metric=source_id_coverage", log_text)
+        self.assertEqual(response.json()["test_cases"][0]["source_ids"], [])
+        self.assertEqual(response.json()["test_cases"][0]["test_data"], [])
+        self.assertNotIn("UNIQUE_PRIVATE_FIXTURE", log_text)
+
+    def test_low_case_count_warning_is_non_blocking_at_one_and_four(self) -> None:
+        for case_count in (1, 4, 5):
+            with self.subTest(case_count=case_count):
+                self.complete.reset_mock()
+                cases = [
+                    valid_test_case(id=f"tc-{index + 1:03d}")
+                    for index in range(case_count)
+                ]
+                self.complete.return_value = provider_result(
+                    valid_suite_payload(test_cases=cases)
+                )
+                with self.assertLogs(
+                    "app.services.ui_test_service",
+                    level="INFO",
+                ) as logs:
+                    response = self.post()
+
+                log_text = "\n".join(logs.output)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.complete.call_count, 1)
+                self.assertEqual(len(response.json()["test_cases"]), case_count)
+                if case_count < 5:
+                    self.assertIn("quality_warning=low_case_count", log_text)
+                    self.assertIn(f"case_count={case_count}", log_text)
+                else:
+                    self.assertNotIn("quality_warning=low_case_count", log_text)
+
     def test_summary_is_rebuilt_from_cases_not_model_counts(self) -> None:
         second_case = valid_test_case(
             id="tc-002",
@@ -1318,7 +1660,11 @@ class UITestApiTests(unittest.TestCase):
         )
         self.assertEqual(
             response.json()["coverage_notes"],
-            ["Coverage note one.", "Coverage note two."],
+            [
+                "Coverage note one.",
+                "Coverage note two.",
+                "All requested focus areas are represented by generated cases or tags.",
+            ],
         )
 
     def test_generation_uses_the_system_prompt_and_json_user_payload(self) -> None:
@@ -1716,6 +2062,65 @@ class UITestPromptTests(unittest.TestCase):
             "Do not invent fixture values from requirement text",
             UI_TEST_GENERATION_PROMPT,
         )
+
+    def test_prompt_prohibits_invented_calendar_values(self) -> None:
+        for phrase in (
+            "Prefer test_data: []",
+            "Never produce an ISO date",
+            "A field being a DatePicker does not authorize invented date values",
+            "Select a later date relative to the first selected date",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, UI_TEST_GENERATION_PROMPT)
+
+    def test_prompt_guides_evidence_boundaries_grounding_and_focus(self) -> None:
+        required_guidance = (
+            "explicitly supported by submitted content",
+            "reasonably implied by a submitted component or action",
+            "not specified and requiring product confirmation",
+            "not applicable",
+            "password minimum length or complexity",
+            "account-number format",
+            "tracking-reference format",
+            "postcode format",
+            "guest-count limits",
+            "room-capacity limits",
+            "date ranges not supplied",
+            "amount boundaries not supplied",
+            "file types or sizes not supplied",
+            "product-specific identifiers",
+            "ARIA attributes not supplied",
+            "focus movement not supplied",
+            "status-announcement implementation not supplied",
+            "responsive breakpoints not supplied",
+            "Confirm the product-defined format before execution.",
+            "Verify behavior against the configured minimum and maximum values.",
+            "The submitted specification does not define an exact boundary.",
+            "Verify the implementation-specific behavior.",
+            "Use only IDs exactly present in the submitted JSON.",
+            "Never use section IDs",
+            "Aim for at least 80% of applicable structured cases",
+            "Identify each requested test_focus",
+            "functional -> positive category or functional tag",
+            "validation -> validation category or validation tag",
+            "negative -> negative category or negative tag",
+            "boundary -> boundary category or boundary tag",
+            "conditional -> conditional category or conditional tag",
+            "accessibility -> accessibility category or accessibility tag",
+            "responsive -> responsive category or responsive tag",
+            "file-upload -> file-upload category or file-upload tag",
+            "keyboard -> keyboard category or keyboard tag",
+            "status -> status category or status tag",
+            "explicit successful workflow",
+            "explicit file-upload rules",
+            "8-15 distinct cases",
+            "approximately 5",
+            "Do not duplicate cases to reach a count",
+            'Never claim "full coverage"',
+        )
+        for phrase in required_guidance:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, UI_TEST_GENERATION_PROMPT)
 
 
 if __name__ == "__main__":
