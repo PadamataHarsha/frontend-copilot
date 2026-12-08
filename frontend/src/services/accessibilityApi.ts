@@ -7,7 +7,7 @@ import type {
 import { validateAccessibilityReviewResponse } from "../utils/validateAccessibility";
 import { apiClient } from "./apiClient";
 
-const ACCESSIBILITY_ENDPOINT = "/v1/use-cases/uc06/review";
+const ACCESSIBILITY_ENDPOINT = "api/v1/use-cases/uc06/review";
 const CONTENT_TYPES = new Set<AccessibilityContentType>([
   "screen",
   "form",

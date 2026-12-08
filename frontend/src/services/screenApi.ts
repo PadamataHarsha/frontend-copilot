@@ -5,7 +5,7 @@ import type {
 import { validateScreenResponse } from "../utils/validateScreen";
 import { apiClient } from "./apiClient";
 
-const SCREEN_ENDPOINT = "/v1/use-cases/uc02/generate";
+const SCREEN_ENDPOINT = "api/v1/use-cases/uc02/generate";
 
 export async function generateScreen(
   requirement: string,

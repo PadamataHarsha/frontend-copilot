@@ -8,7 +8,7 @@ import type {
 } from "../types/uiTest";
 import { validateUITestSuiteResponse } from "../utils/validateUITest";
 
-const UI_TEST_ENDPOINT = "/v1/use-cases/uc13/generate";
+const UI_TEST_ENDPOINT = "api/v1/use-cases/uc13/generate";
 const CONTENT_TYPES = new Set<UITestContentType>([
   "requirement",
   "screen",
