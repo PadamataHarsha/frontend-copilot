@@ -3,7 +3,7 @@ import type { FormRequest, FormResponse } from "../types/form";
 import { validateFormResponse } from "../utils/validateForm";
 import { apiClient } from "./apiClient";
 
-const FORM_ENDPOINT = "/v1/use-cases/uc03/generate";
+const FORM_ENDPOINT = "api/v1/use-cases/uc03/generate";
 
 export async function generateForm(requirement: string): Promise<FormResponse> {
   const normalizedRequirement = requirement.trim();
